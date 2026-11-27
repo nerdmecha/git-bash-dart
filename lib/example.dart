@@ -1,8 +1,8 @@
-printRslt(int numberA) {
+void printRslt(int numberA) {
   print('Number A is $numberA.');
 }
 
-calcNum(int numberB, int numberC) {
+void calcNum(int numberB, int numberC) {
   int combinedNum = numberB + numberC;
 
   if (combinedNum >= 25) {
