@@ -233,4 +233,25 @@ void main() {
       expect(warnings, hasLength(1));
     });
   });
+
+  test('화면 순서: 남은 일(마감일 → 중요도 → ID), 완료한 일은 아래', () {
+    final items = [
+      TodoItem(1, '완료함', done: true, due: '2026-11-01'),
+      TodoItem(2, '마감 없음 높음', priority: '높음'),
+      TodoItem(3, '12/5 낮음', priority: '낮음', due: '2026-12-05'),
+      TodoItem(4, '12/5 높음', priority: '높음', due: '2026-12-05'),
+      TodoItem(5, '11/30', due: '2026-11-30'),
+      TodoItem(6, '마감 없음 보통'),
+      TodoItem(0, '완료함 0', done: true),
+    ]..sort(compareForDisplay);
+    expect(items.map((item) => item.title), [
+      '11/30',
+      '12/5 높음',
+      '12/5 낮음',
+      '마감 없음 높음',
+      '마감 없음 보통',
+      '완료함 0',
+      '완료함',
+    ]);
+  });
 }

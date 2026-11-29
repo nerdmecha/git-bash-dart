@@ -140,6 +140,24 @@ class TodoItem {
   };
 }
 
+// 화면에 보여 줄 순서 (웹 버전 web/app.js 의 compareItems 와 같게 유지할 것)
+//  - 남은 일 먼저: 마감일 빠른 순(마감일 없으면 뒤) → 중요도(높음 → 낮음) → ID
+//  - 완료한 일은 아래: ID 순
+int compareForDisplay(TodoItem a, TodoItem b) {
+  if (a.done != b.done) return a.done ? 1 : -1;
+  if (!a.done) {
+    if (a.due != b.due) {
+      if (a.due == null) return 1;
+      if (b.due == null) return -1;
+      return a.due!.compareTo(b.due!);
+    }
+    final rank =
+        priorities.indexOf(a.priority) - priorities.indexOf(b.priority);
+    if (rank != 0) return rank;
+  }
+  return a.id - b.id;
+}
+
 // 목록 통계
 class TodoStats {
   final int total;

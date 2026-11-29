@@ -19,9 +19,11 @@ include: package:lints/recommended.yaml
 #   rules:
 #     - camel_case_types
 
-# analyzer:
-#   exclude:
-#     - path/to/excluded/files/**
+# flutter_app/ 은 Flutter SDK 로 따로 분석한다 (cd flutter_app && flutter analyze).
+# 루트 dart analyze 는 Flutter 패키지를 풀지 못하므로 제외한다.
+analyzer:
+  exclude:
+    - flutter_app/**
 
 # For more information about the core and recommended set of lints, see
 # https://dart.dev/go/core-lints
