@@ -1,3 +1,7 @@
 # https://dart.dev/tools/private-files
 # Created by `dart pub`
 .dart_tool/
+
+# 내 실제 할일 데이터 (커밋하지 않음)
+todo-lists.csv
+routine-log.csv
