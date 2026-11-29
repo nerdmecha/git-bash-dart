@@ -1,14 +1,23 @@
-// QA 테스트 관리 - 웹 UI 서버
+// 할일 목록 - 웹 UI 서버
 // 실행: dart run server.dart [포트] [--no-open]
-// 브라우저에서 http://localhost:8080 을 연다. 데이터는 qa_tests/*.csv 에 저장된다.
+// 브라우저에서 http://localhost:8080 을 연다. 데이터는 todo-lists.csv 에 저장된다.
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:git_bash_dart/qa_store.dart';
+import 'package:git_bash_dart/routine_log.dart';
+import 'package:git_bash_dart/todo_store.dart';
 import 'package:path/path.dart' as p;
 
 const defaultPort = 8080;
-const indexHtmlPath = 'web/index.html';
+const webDirName = 'web';
+const indexHtmlPath = '$webDirName/index.html';
+
+// web 폴더에서 제공하는 정적 파일 종류
+final staticContentTypes = {
+  '.html': ContentType.html,
+  '.css': ContentType('text', 'css', charset: 'utf-8'),
+  '.js': ContentType('text', 'javascript', charset: 'utf-8'),
+};
 
 Future<void> main(List<String> args) async {
   stdout.encoding = utf8;
@@ -28,131 +37,159 @@ Future<void> main(List<String> args) async {
     // 내 PC에서만 접속할 수 있도록 localhost 에만 연다.
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
   } on SocketException {
-    print('포트 $port 를 사용할 수 없습니다. 다른 포트를 지정하세요: '
-        'dart run server.dart 8081');
+    print(
+      '포트 $port 를 사용할 수 없습니다. 다른 포트를 지정하세요: '
+      'dart run server.dart 8081',
+    );
     exitCode = 1;
     return;
   }
 
+  // 파일이 없으면 여기서 빈 파일을 만든다.
+  TodoList.open();
+
   final url = 'http://localhost:$port';
-  print('QA 테스트 관리 UI 실행 중: $url');
-  print('테스트 파일 폴더: ${p.absolute(testsDir().path)}');
+  print('할일 목록 실행 중: $url');
+  print('할일 파일: ${p.absolute(todoFileName)}');
+  print('루틴 기록 파일: ${p.absolute(routineLogFileName)}');
   print('종료하려면 Ctrl+C');
   if (openBrowser) _openInBrowser(url);
 
   await for (final request in server) {
     try {
       await _handle(request);
-    } on QaException catch (e) {
+    } on TodoException catch (e) {
       await _sendJson(request, HttpStatus.badRequest, {'error': e.message});
     } on FormatException {
-      await _sendJson(
-          request, HttpStatus.badRequest, {'error': '요청 형식이 올바르지 않습니다.'});
+      await _sendJson(request, HttpStatus.badRequest, {
+        'error': '요청 형식이 올바르지 않습니다.',
+      });
     } catch (e) {
       print('오류: $e');
-      await _sendJson(request, HttpStatus.internalServerError,
-          {'error': '서버 오류가 발생했습니다: $e'});
+      await _sendJson(request, HttpStatus.internalServerError, {
+        'error': '서버 오류가 발생했습니다: $e',
+      });
     }
   }
 }
 
-// API 목록
-//   GET  /api/files                       파일 목록 + 통계
-//   POST /api/files            {name}     새 테스트 파일 만들기
-//   GET  /api/files/<파일>                 테스트 케이스 + 통계
-//   POST /api/files/<파일>/cases {title, status}   테스트 케이스 추가
-//   PUT  /api/files/<파일>/cases/<id> {title?, status?}  테스트 케이스 수정
+// 주소 목록
+//   GET    /, /style.css, /app.js ...        web 폴더의 정적 파일
+//   GET    /api/todos                        할일들 + 통계
+//   POST   /api/todos {title, priority?, due?, memo?, repeat?}            할일 추가
+//   PUT    /api/todos/<id> {title?, done?, priority?, due?, memo?, repeat?}
+//          (반복 할일에 done: true 를 보내면 다음 반복 날짜로 넘어간다)  할일 수정
+//   DELETE /api/todos/<id>                   할일 삭제
+//   GET    /api/history                      완료한 루틴 기록 (최근 것부터) + 루틴별 요약
 Future<void> _handle(HttpRequest request) async {
   final segments = request.uri.pathSegments;
   final method = request.method;
 
-  if (segments.isEmpty || request.uri.path == '/index.html') {
+  if (segments.isEmpty || segments.first != 'api') {
     if (method != 'GET') return _notAllowed(request);
-    request.response.headers.contentType = ContentType.html;
-    request.response.write(File(indexHtmlPath).readAsStringSync(encoding: utf8));
-    await request.response.close();
-    return;
+    return _serveStatic(request, segments);
   }
 
-  if (segments.first != 'api' || segments.length < 2 || segments[1] != 'files') {
-    return _sendJson(request, HttpStatus.notFound, {'error': '없는 주소입니다.'});
+  if (segments.length == 2 && segments[1] == 'history') {
+    if (method != 'GET') return _notAllowed(request);
+    final warnings = <String>[];
+    final items = TodoList.open(onWarning: warnings.add).items;
+    final log = RoutineLog.open(onWarning: warnings.add);
+    return _sendJson(request, HttpStatus.ok, {
+      'records': [for (final record in log.newestFirst) record.toJson()],
+      'summary': [for (final s in log.summarize(items)) s.toJson()],
+      'warnings': warnings,
+      'today': todayString(),
+    });
   }
 
-  // /api/files
+  if (segments.length < 2 || segments[1] != 'todos') return _notFound(request);
+
+  // 요청마다 파일을 새로 읽는다 (엑셀 등에서 고친 내용도 바로 반영되도록)
+  final warnings = <String>[];
+  final list = TodoList.open(onWarning: warnings.add);
+
+  // /api/todos
   if (segments.length == 2) {
     if (method == 'GET') {
-      final files = [
-        for (final file in listTestFiles())
-          {
-            'name': p.basename(file.path),
-            'stats': QaStats(loadCases(file)).toJson(),
-          }
-      ];
-      return _sendJson(request, HttpStatus.ok, {'files': files});
+      return _sendJson(request, HttpStatus.ok, {
+        'items': [for (final item in list.items) item.toJson()],
+        'stats': list.stats.toJson(),
+        'warnings': warnings,
+        'today': todayString(),
+      });
     }
     if (method == 'POST') {
       final body = await _readJson(request);
-      final file = createTestFile(_string(body['name']));
-      return _sendJson(
-          request, HttpStatus.created, {'name': p.basename(file.path)});
+      final item = list.add(
+        _string(body['title']),
+        priority: _string(body['priority']),
+        due: _string(body['due']),
+        memo: _string(body['memo']),
+        repeat: _string(body['repeat']),
+      );
+      return _sendJson(request, HttpStatus.created, item.toJson());
     }
     return _notAllowed(request);
   }
 
-  final file = _findFile(segments[2]);
-  if (file == null) {
-    return _sendJson(
-        request, HttpStatus.notFound, {'error': '${segments[2]} 파일이 없습니다.'});
-  }
-
-  // /api/files/<파일>
+  // /api/todos/<id>
   if (segments.length == 3) {
-    if (method != 'GET') return _notAllowed(request);
-    final skipped = <String>[];
-    final cases = loadCases(file, onSkip: (row) => skipped.add(row.join(',')));
-    return _sendJson(request, HttpStatus.ok, {
-      'name': p.basename(file.path),
-      'cases': [for (final item in cases) item.toJson()],
-      'stats': QaStats(cases).toJson(),
-      'skippedRows': skipped,
-    });
+    final id = int.tryParse(segments[2]);
+    if (id == null || !list.items.any((item) => item.id == id)) {
+      return _sendJson(request, HttpStatus.notFound, {
+        'error': '${segments[2]}번 할일이 없습니다.',
+      });
+    }
+    if (method == 'PUT') {
+      final body = await _readJson(request);
+      final done = body['done'];
+      final item = list.update(
+        id,
+        title: _optString(body['title']),
+        done: done is bool ? done : null,
+        priority: _optString(body['priority']),
+        due: _optString(body['due']),
+        memo: _optString(body['memo']),
+        repeat: _optString(body['repeat']),
+      );
+      return _sendJson(request, HttpStatus.ok, item.toJson());
+    }
+    if (method == 'DELETE') {
+      final item = list.delete(id);
+      return _sendJson(request, HttpStatus.ok, item.toJson());
+    }
+    return _notAllowed(request);
   }
 
-  if (segments[3] != 'cases') {
-    return _sendJson(request, HttpStatus.notFound, {'error': '없는 주소입니다.'});
-  }
-
-  final cases = loadCases(file);
-
-  // /api/files/<파일>/cases
-  if (segments.length == 4) {
-    if (method != 'POST') return _notAllowed(request);
-    final body = await _readJson(request);
-    final item =
-        addCase(file, cases, _string(body['title']), _string(body['status']));
-    return _sendJson(request, HttpStatus.created, item.toJson());
-  }
-
-  // /api/files/<파일>/cases/<id>
-  if (segments.length == 5) {
-    if (method != 'PUT') return _notAllowed(request);
-    final id = int.tryParse(segments[4]);
-    if (id == null) throw QaException('ID는 숫자여야 합니다.');
-    final body = await _readJson(request);
-    final item = updateCase(file, cases, id,
-        title: _optString(body['title']), status: _optString(body['status']));
-    return _sendJson(request, HttpStatus.ok, item.toJson());
-  }
-
-  return _sendJson(request, HttpStatus.notFound, {'error': '없는 주소입니다.'});
+  return _notFound(request);
 }
 
-File? _findFile(String name) {
-  try {
-    return findTestFile(name);
-  } on QaException {
-    return null;
+// web 폴더의 정적 파일(html/css/js)을 보낸다. / 는 index.html.
+Future<void> _serveStatic(HttpRequest request, List<String> segments) async {
+  final webDir = p.absolute(webDirName);
+  final path = segments.isEmpty
+      ? p.join(webDir, 'index.html')
+      : p.normalize(p.joinAll([webDir, ...segments]));
+  final contentType = staticContentTypes[p.extension(path).toLowerCase()];
+  final file = File(path);
+
+  // web 폴더 밖(../ 등)이나 허용하지 않은 확장자는 거부한다.
+  if (!p.isWithin(webDir, path) || contentType == null || !file.existsSync()) {
+    request.response
+      ..statusCode = HttpStatus.notFound
+      ..headers.contentType = ContentType.text
+      ..write('파일을 찾을 수 없습니다.');
+    await request.response.close();
+    return;
   }
+
+  request.response.headers
+    ..contentType = contentType
+    // 파일을 고친 뒤 새로고침하면 바로 반영되도록 캐시하지 않는다.
+    ..set(HttpHeaders.cacheControlHeader, 'no-cache');
+  await request.response.addStream(file.openRead());
+  await request.response.close();
 }
 
 String _string(Object? value) => value is String ? value : '';
@@ -175,8 +212,14 @@ Future<void> _sendJson(HttpRequest request, int status, Object body) async {
   await response.close();
 }
 
+Future<void> _notFound(HttpRequest request) =>
+    _sendJson(request, HttpStatus.notFound, {'error': '없는 주소입니다.'});
+
 Future<void> _notAllowed(HttpRequest request) => _sendJson(
-    request, HttpStatus.methodNotAllowed, {'error': '지원하지 않는 요청입니다.'});
+  request,
+  HttpStatus.methodNotAllowed,
+  {'error': '지원하지 않는 요청입니다.'},
+);
 
 void _openInBrowser(String url) {
   // 브라우저를 못 열어도 주소는 위에 출력했으므로 실패는 무시한다.

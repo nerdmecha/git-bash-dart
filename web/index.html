@@ -3,566 +3,88 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>QA 테스트 관리</title>
-<style>
-  :root {
-    --bg: #f5f6f8;
-    --panel: #ffffff;
-    --sidebar: #fbfbfc;
-    --border: #e3e5e9;
-    --text: #1d2129;
-    --muted: #6b7280;
-    --accent: #3b5bdb;
-    --accent-soft: #e8edff;
-    --pass: #2f9e44;
-    --pass-soft: #e6f6ea;
-    --fail: #e03131;
-    --fail-soft: #fdecec;
-    --blocked: #c27c0e;
-    --blocked-soft: #fdf3e1;
-    --shadow: 0 1px 2px rgba(16, 24, 40, .06);
-    --radius: 10px;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #14161a;
-      --panel: #1c1f24;
-      --sidebar: #181a1f;
-      --border: #2c3038;
-      --text: #e6e8ec;
-      --muted: #9aa1ad;
-      --accent: #7b93ff;
-      --accent-soft: #252c47;
-      --pass: #51cf66;
-      --pass-soft: #1d3324;
-      --fail: #ff6b6b;
-      --fail-soft: #3a2022;
-      --blocked: #fcc44f;
-      --blocked-soft: #3a3020;
-      --shadow: none;
-    }
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
-  body {
-    font-family: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
-    background: var(--bg);
-    color: var(--text);
-    font-size: 14px;
-    line-height: 1.5;
-  }
-  button, input, select { font: inherit; color: inherit; }
-  button { cursor: pointer; }
-  [hidden] { display: none !important; }
-
-  .app { display: grid; grid-template-columns: 280px 1fr; height: 100%; }
-
-  /* 사이드바 */
-  .sidebar {
-    background: var(--sidebar);
-    border-right: 1px solid var(--border);
-    display: flex; flex-direction: column;
-    min-height: 0;
-  }
-  .brand { padding: 20px 20px 14px; font-weight: 700; font-size: 16px; }
-  .brand small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
-  .new-file { display: flex; gap: 6px; padding: 0 16px 16px; border-bottom: 1px solid var(--border); }
-  .new-file input { flex: 1; min-width: 0; }
-  .side-label { padding: 14px 20px 6px; font-size: 12px; color: var(--muted); font-weight: 600; }
-  .file-list { list-style: none; margin: 0; padding: 0 10px 16px; overflow-y: auto; flex: 1; }
-  .file-item {
-    width: 100%; text-align: left; border: 0; background: transparent;
-    border-radius: 8px; padding: 9px 10px; margin-bottom: 2px;
-    display: block;
-  }
-  .file-item:hover { background: var(--border); }
-  .file-item.active { background: var(--accent-soft); }
-  .file-item .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
-  .file-item.active .name { color: var(--accent); }
-  .file-item .meta { font-size: 12px; color: var(--muted); }
-  .mini-bar { display: flex; height: 4px; border-radius: 2px; overflow: hidden; background: var(--border); margin-top: 6px; }
-  .mini-bar span { display: block; height: 100%; }
-  .side-empty { color: var(--muted); padding: 8px 10px; font-size: 13px; }
-
-  /* 공통 입력 */
-  input[type=text], select {
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 7px 10px;
-    outline: none;
-  }
-  input[type=text]:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-  .btn {
-    border: 1px solid var(--border); background: var(--panel);
-    border-radius: 8px; padding: 7px 12px; white-space: nowrap;
-  }
-  .btn:hover { border-color: var(--muted); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-  .btn.primary:hover { filter: brightness(1.08); }
-  .btn.small { padding: 4px 10px; font-size: 13px; }
-  .btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
-  .btn.ghost:hover { color: var(--text); background: var(--border); }
-
-  /* 메인 */
-  main { overflow-y: auto; padding: 28px 32px 48px; min-width: 0; }
-  .content { max-width: 1040px; margin: 0 auto; }
-  .empty-state { text-align: center; color: var(--muted); margin-top: 18vh; }
-  .empty-state h2 { color: var(--text); margin: 0 0 6px; font-size: 18px; }
-
-  .file-header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
-  .file-header h1 { font-size: 22px; margin: 0; }
-  .file-header .path { color: var(--muted); font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
-
-  .warning {
-    background: var(--blocked-soft); color: var(--text);
-    border: 1px solid var(--blocked); border-radius: var(--radius);
-    padding: 10px 14px; margin-bottom: 16px; font-size: 13px;
-  }
-
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr) 1.6fr; gap: 12px; margin-bottom: 20px; }
-  .stat {
-    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 14px 16px; box-shadow: var(--shadow);
-  }
-  .stat .label { font-size: 12px; color: var(--muted); font-weight: 600; }
-  .stat .value { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .stat.pass .value { color: var(--pass); }
-  .stat.fail .value { color: var(--fail); }
-  .stat.blocked .value { color: var(--blocked); }
-  .stat .bar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin-top: 6px; }
-  .stat .bar span { display: block; height: 100%; background: var(--pass); transition: width .3s; }
-  .stat .hint { font-size: 11px; color: var(--muted); margin-top: 4px; }
-
-  .card {
-    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
-    box-shadow: var(--shadow);
-  }
-  .add-form { display: flex; gap: 10px; padding: 14px; margin-bottom: 16px; align-items: center; flex-wrap: wrap; }
-  .add-form input[type=text] { flex: 1; min-width: 220px; }
-
-  .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-  .segmented label { position: relative; }
-  .segmented input { position: absolute; opacity: 0; pointer-events: none; }
-  .segmented span { display: block; padding: 6px 12px; font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; }
-  .segmented label + label span { border-left: 1px solid var(--border); }
-  .segmented input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .segmented input[value=PASS]:checked + span { background: var(--pass-soft); color: var(--pass); }
-  .segmented input[value=FAIL]:checked + span { background: var(--fail-soft); color: var(--fail); }
-  .segmented input[value=BLOCKED]:checked + span { background: var(--blocked-soft); color: var(--blocked); }
-
-  .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-  .chips { display: flex; gap: 6px; }
-  .chip {
-    border: 1px solid var(--border); background: var(--panel); border-radius: 999px;
-    padding: 4px 12px; font-size: 13px; color: var(--muted);
-  }
-  .chip.active { background: var(--text); border-color: var(--text); color: var(--panel); }
-  .chip .count { font-variant-numeric: tabular-nums; opacity: .75; margin-left: 4px; }
-  .toolbar input[type=text] { width: 220px; }
-
-  table { width: 100%; border-collapse: collapse; }
-  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--border); }
-  th { font-size: 12px; color: var(--muted); font-weight: 600; background: var(--sidebar); }
-  th:first-child { border-top-left-radius: var(--radius); }
-  th:last-child { border-top-right-radius: var(--radius); }
-  tbody tr:last-child td { border-bottom: 0; }
-  tbody tr:hover td { background: var(--bg); }
-  td.id { width: 64px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  td.status { width: 150px; }
-  td.actions { width: 150px; text-align: right; white-space: nowrap; }
-  td.title-cell { word-break: break-word; }
-  tr.editing td { background: var(--accent-soft) !important; }
-  tr.editing input[type=text] { width: 100%; }
-  tr.flash td { animation: flash 1.2s ease-out; }
-  @keyframes flash { from { background: var(--accent-soft); } to { background: transparent; } }
-
-  .badge {
-    display: inline-block; padding: 2px 10px; border-radius: 999px;
-    font-size: 12px; font-weight: 700; letter-spacing: .02em;
-  }
-  .badge.PASS { background: var(--pass-soft); color: var(--pass); }
-  .badge.FAIL { background: var(--fail-soft); color: var(--fail); }
-  .badge.BLOCKED { background: var(--blocked-soft); color: var(--blocked); }
-  .empty-table { padding: 36px; text-align: center; color: var(--muted); }
-
-  .toast {
-    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px);
-    background: var(--text); color: var(--panel);
-    padding: 10px 16px; border-radius: 8px; font-size: 13px;
-    opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s;
-    max-width: 90vw;
-  }
-  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-  .toast.error { background: var(--fail); color: #fff; }
-
-  @media (max-width: 900px) {
-    .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-    .sidebar { border-right: 0; border-bottom: 1px solid var(--border); max-height: 40vh; }
-    .stats { grid-template-columns: repeat(2, 1fr); }
-    .stats .stat.rate { grid-column: span 2; }
-    main { padding: 20px 16px 40px; }
-  }
-</style>
+<title>할일 목록</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="app">
-  <aside class="sidebar">
-    <div class="brand">QA 테스트 관리<small>qa_tests 폴더의 CSV 파일</small></div>
-    <form class="new-file" id="newFileForm" autocomplete="off">
-      <input type="text" id="newFileName" placeholder="새 테스트 파일 이름" maxlength="100" aria-label="새 테스트 파일 이름">
-      <button class="btn primary" type="submit">만들기</button>
-    </form>
-    <div class="side-label">테스트 파일</div>
-    <ul class="file-list" id="fileList"></ul>
-  </aside>
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
 
-  <main>
-    <div class="content">
-      <section class="empty-state" id="emptyState">
-        <h2>테스트 파일을 선택하세요</h2>
-        <p>왼쪽 목록에서 파일을 고르거나, 새 테스트 파일을 만드세요.</p>
-      </section>
+<main id="main" tabindex="-1">
+  <header class="page-header">
+    <h1>할일 목록</h1>
+    <nav class="views" aria-label="화면">
+      <a href="#" class="view-link" id="todoLink">할일</a>
+      <a href="#history" class="view-link" id="historyLink">루틴 기록</a>
+    </nav>
+  </header>
 
-      <section id="fileView" hidden>
-        <header class="file-header">
-          <h1 id="fileTitle"></h1>
-          <span class="path" id="filePath"></span>
-        </header>
+  <!-- 할일 화면 -->
+  <section id="todoView" aria-labelledby="todoLink">
+    <p class="summary" id="summary"></p>
 
-        <div class="warning" id="skipWarning" hidden></div>
-
-        <div class="stats">
-          <div class="stat"><div class="label">전체</div><div class="value" id="statTotal">0</div></div>
-          <div class="stat pass"><div class="label">PASS</div><div class="value" id="statPass">0</div></div>
-          <div class="stat fail"><div class="label">FAIL</div><div class="value" id="statFail">0</div></div>
-          <div class="stat blocked"><div class="label">BLOCKED</div><div class="value" id="statBlocked">0</div></div>
-          <div class="stat rate">
-            <div class="label">PASS 비율</div>
-            <div class="value" id="statRate">0.0%</div>
-            <div class="bar"><span id="statRateBar" style="width:0"></span></div>
-            <div class="hint">BLOCKED 제외, 실행된 테스트 기준</div>
-          </div>
-        </div>
-
-        <form class="card add-form" id="addForm" autocomplete="off">
-          <input type="text" id="addTitle" placeholder="추가할 테스트 항목 (예: 건반 입력 시 소리 출력)" maxlength="300" aria-label="테스트 항목">
-          <div class="segmented" role="radiogroup" aria-label="결과">
-            <label><input type="radio" name="addStatus" value="PASS" checked><span>PASS</span></label>
-            <label><input type="radio" name="addStatus" value="FAIL"><span>FAIL</span></label>
-            <label><input type="radio" name="addStatus" value="BLOCKED"><span>BLOCKED</span></label>
-          </div>
-          <button class="btn primary" type="submit">추가</button>
-        </form>
-
-        <div class="toolbar">
-          <div class="chips" id="filterChips"></div>
-          <input type="text" id="search" placeholder="테스트 항목 검색" aria-label="테스트 항목 검색">
-        </div>
-
-        <div class="card">
-          <table>
-            <thead>
-              <tr><th>ID</th><th>테스트 항목</th><th>결과</th><th></th></tr>
-            </thead>
-            <tbody id="caseRows"></tbody>
-          </table>
-          <div class="empty-table" id="noCases" hidden></div>
-        </div>
-      </section>
+    <div class="progress" id="progress" role="progressbar" aria-label="완료율"
+         aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <span id="progressBar"></span>
     </div>
-  </main>
-</div>
+
+    <div class="warning" id="warnings" hidden></div>
+
+    <form class="card add-form" id="addForm" autocomplete="off">
+      <label class="sr-only" for="addTitle">새 할일</label>
+      <input type="text" id="addTitle" class="add-title" placeholder="할일을 입력하고 Enter" maxlength="300">
+      <div class="add-options">
+        <label class="field">중요도
+          <select id="addPriority">
+            <option value="높음">높음</option>
+            <option value="보통" selected>보통</option>
+            <option value="낮음">낮음</option>
+          </select>
+        </label>
+        <label class="field">마감일
+          <input type="date" id="addDue">
+        </label>
+        <span class="quick-dates" aria-label="마감일 빠르게 고르기">
+          <button class="btn small" type="button" data-days="0">오늘</button>
+          <button class="btn small" type="button" data-days="1">내일</button>
+          <button class="btn small" type="button" data-days="7">일주일 뒤</button>
+        </span>
+        <span class="field repeat-field" id="addRepeat"></span>
+        <button class="btn primary" type="submit">추가</button>
+      </div>
+    </form>
+
+    <div class="toolbar">
+      <div class="tabs" id="tabs" role="group" aria-label="보기"></div>
+      <label class="sr-only" for="search">할일 검색</label>
+      <input type="search" id="search" placeholder="검색">
+    </div>
+
+    <ul class="items" id="items"></ul>
+    <p class="empty-list" id="noItems" hidden></p>
+  </section>
+
+  <!-- 루틴 기록 화면 -->
+  <section id="historyView" aria-labelledby="historyLink" hidden>
+    <p class="summary">반복 할일을 완료할 때마다 <code>routine-log.csv</code> 에 기록됩니다.</p>
+
+    <div class="warning" id="historyWarnings" hidden></div>
+
+    <h2 class="section-title">루틴별</h2>
+    <ul class="routine-cards" id="routineCards"></ul>
+
+    <div class="history-head">
+      <h2 class="section-title" id="historyTitle">완료 기록</h2>
+      <label class="field">루틴
+        <select id="historyFilter"></select>
+      </label>
+    </div>
+    <div id="historyList"></div>
+    <p class="empty-list" id="noHistory" hidden></p>
+  </section>
+</main>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script>
-const STATUSES = ['PASS', 'FAIL', 'BLOCKED'];
-const state = {
-  files: [],
-  current: null,     // 열려 있는 파일 이름
-  cases: [],
-  stats: null,
-  filter: 'ALL',
-  query: '',
-  editingId: null,
-  flashId: null,
-};
-
-const $ = (id) => document.getElementById(id);
-
-function el(tag, props = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (key === 'class') node.className = value;
-    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
-    else if (key.includes('-')) node.setAttribute(key, value);
-    else node[key] = value;
-  }
-  for (const child of children) {
-    if (child != null) node.append(child);
-  }
-  return node;
-}
-
-async function api(method, path, body) {
-  const res = await fetch(path, {
-    method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `요청 실패 (${res.status})`);
-  return data;
-}
-
-let toastTimer;
-function toast(message, isError = false) {
-  const t = $('toast');
-  t.textContent = message;
-  t.classList.toggle('error', isError);
-  t.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), isError ? 4000 : 2200);
-}
-
-const fileUrl = (name) => `/api/files/${encodeURIComponent(name)}`;
-const pct = (n, total) => (total === 0 ? 0 : (n / total) * 100);
-
-/* ---------- 파일 목록 ---------- */
-async function loadFiles() {
-  const data = await api('GET', '/api/files');
-  state.files = data.files;
-  renderFiles();
-}
-
-function renderFiles() {
-  const list = $('fileList');
-  list.replaceChildren();
-  if (state.files.length === 0) {
-    list.append(el('li', { class: 'side-empty', textContent: '아직 테스트 파일이 없습니다.' }));
-    return;
-  }
-  for (const file of state.files) {
-    const s = file.stats;
-    const meta = s.total === 0
-      ? '비어 있음'
-      : `${s.total}건 · PASS 비율 ${s.passRate.toFixed(1)}%`;
-    const bar = el('div', { class: 'mini-bar' },
-      el('span', { style: `width:${pct(s.passed, s.total)}%;background:var(--pass)` }),
-      el('span', { style: `width:${pct(s.failed, s.total)}%;background:var(--fail)` }),
-      el('span', { style: `width:${pct(s.blocked, s.total)}%;background:var(--blocked)` }),
-    );
-    const button = el('button', {
-      class: 'file-item' + (file.name === state.current ? ' active' : ''),
-      type: 'button',
-      title: file.name,
-      onclick: () => openFile(file.name),
-    },
-      el('span', { class: 'name', textContent: file.name }),
-      el('span', { class: 'meta', textContent: meta }),
-      s.total > 0 ? bar : null,
-    );
-    list.append(el('li', {}, button));
-  }
-}
-
-$('newFileForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const input = $('newFileName');
-  try {
-    const data = await api('POST', '/api/files', { name: input.value });
-    input.value = '';
-    toast(`${data.name} 파일을 만들었습니다.`);
-    await loadFiles();
-    await openFile(data.name);
-  } catch (err) {
-    toast(err.message, true);
-    input.focus();
-  }
-});
-
-/* ---------- 파일 열기 ---------- */
-async function openFile(name) {
-  try {
-    const data = await api('GET', fileUrl(name));
-    state.current = data.name;
-    state.cases = data.cases;
-    state.stats = data.stats;
-    state.editingId = null;
-    if (location.hash.slice(1) !== encodeURIComponent(data.name)) {
-      history.replaceState(null, '', '#' + encodeURIComponent(data.name));
-    }
-
-    $('emptyState').hidden = true;
-    $('fileView').hidden = false;
-    $('fileTitle').textContent = data.name;
-    $('filePath').textContent = `qa_tests/${data.name}`;
-    document.title = `${data.name} - QA 테스트 관리`;
-
-    const warn = $('skipWarning');
-    warn.hidden = data.skippedRows.length === 0;
-    warn.textContent = `형식이 잘못된 행 ${data.skippedRows.length}개를 건너뛰었습니다. ` +
-      '(ID 숫자 / 테스트 항목 / PASS·FAIL·BLOCKED 형식인지 확인하세요) ' +
-      '이 파일을 수정하면 건너뛴 행은 저장되지 않습니다.';
-
-    renderFiles();
-    renderAll();
-  } catch (err) {
-    toast(err.message, true);
-    history.replaceState(null, '', location.pathname);
-  }
-}
-
-async function reloadCurrent() {
-  const name = state.current;
-  const data = await api('GET', fileUrl(name));
-  state.cases = data.cases;
-  state.stats = data.stats;
-  renderAll();
-  loadFiles().catch(() => {});
-}
-
-/* ---------- 통계 / 필터 / 표 ---------- */
-function renderAll() {
-  renderStats();
-  renderChips();
-  renderRows();
-}
-
-function renderStats() {
-  const s = state.stats;
-  $('statTotal').textContent = s.total;
-  $('statPass').textContent = s.passed;
-  $('statFail').textContent = s.failed;
-  $('statBlocked').textContent = s.blocked;
-  $('statRate').textContent = `${s.passRate.toFixed(1)}%`;
-  $('statRateBar').style.width = `${s.passRate}%`;
-}
-
-function renderChips() {
-  const s = state.stats;
-  const counts = { ALL: s.total, PASS: s.passed, FAIL: s.failed, BLOCKED: s.blocked };
-  const chips = $('filterChips');
-  chips.replaceChildren();
-  for (const key of ['ALL', ...STATUSES]) {
-    chips.append(el('button', {
-      type: 'button',
-      class: 'chip' + (state.filter === key ? ' active' : ''),
-      onclick: () => { state.filter = key; renderChips(); renderRows(); },
-    }, key === 'ALL' ? '전체' : key, el('span', { class: 'count', textContent: counts[key] })));
-  }
-}
-
-function visibleCases() {
-  const q = state.query.trim().toLowerCase();
-  return state.cases.filter((c) =>
-    (state.filter === 'ALL' || c.status === state.filter) &&
-    (q === '' || c.title.toLowerCase().includes(q)));
-}
-
-function renderRows() {
-  const tbody = $('caseRows');
-  tbody.replaceChildren();
-  const rows = visibleCases();
-
-  const empty = $('noCases');
-  empty.hidden = rows.length > 0;
-  empty.textContent = state.cases.length === 0
-    ? '등록된 테스트 케이스가 없습니다. 위에서 추가하세요.'
-    : '조건에 맞는 테스트 케이스가 없습니다.';
-
-  for (const c of rows) {
-    tbody.append(c.id === state.editingId ? editRow(c) : viewRow(c));
-  }
-  state.flashId = null;
-}
-
-function viewRow(c) {
-  return el('tr', {
-    class: c.id === state.flashId ? 'flash' : '',
-    ondblclick: () => startEdit(c.id),
-  },
-    el('td', { class: 'id', textContent: c.id }),
-    el('td', { class: 'title-cell', textContent: c.title }),
-    el('td', { class: 'status' }, el('span', { class: `badge ${c.status}`, textContent: c.status })),
-    el('td', { class: 'actions' },
-      el('button', { class: 'btn small', type: 'button', textContent: '수정', onclick: () => startEdit(c.id) })),
-  );
-}
-
-function editRow(c) {
-  const titleInput = el('input', { type: 'text', value: c.title, maxLength: 300, 'aria-label': '테스트 항목' });
-  const select = el('select', { 'aria-label': '결과' },
-    ...STATUSES.map((s) => el('option', { value: s, textContent: s, selected: s === c.status })));
-
-  const save = () => saveEdit(c.id, titleInput.value, select.value);
-  const onKey = (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); save(); }
-    if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
-  };
-  titleInput.addEventListener('keydown', onKey);
-  select.addEventListener('keydown', onKey);
-
-  const row = el('tr', { class: 'editing' },
-    el('td', { class: 'id', textContent: c.id }),
-    el('td', {}, titleInput),
-    el('td', { class: 'status' }, select),
-    el('td', { class: 'actions' },
-      el('button', { class: 'btn small primary', type: 'button', textContent: '저장', onclick: save }), ' ',
-      el('button', { class: 'btn small ghost', type: 'button', textContent: '취소', onclick: cancelEdit })),
-  );
-  requestAnimationFrame(() => { titleInput.focus(); titleInput.select(); });
-  return row;
-}
-
-function startEdit(id) { state.editingId = id; renderRows(); }
-function cancelEdit() { state.editingId = null; renderRows(); }
-
-async function saveEdit(id, title, status) {
-  if (title.trim() === '') { toast('테스트 이름을 입력하세요.', true); return; }
-  try {
-    await api('PUT', `${fileUrl(state.current)}/cases/${id}`, { title, status });
-    state.editingId = null;
-    state.flashId = id;
-    await reloadCurrent();
-    toast(`ID ${id} 테스트 케이스를 수정했습니다.`);
-  } catch (err) {
-    toast(err.message, true);
-  }
-}
-
-$('addForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const input = $('addTitle');
-  const status = document.querySelector('input[name=addStatus]:checked').value;
-  if (input.value.trim() === '') { toast('테스트 이름을 입력하세요.', true); input.focus(); return; }
-  try {
-    const item = await api('POST', `${fileUrl(state.current)}/cases`, { title: input.value, status });
-    input.value = '';
-    state.flashId = item.id;
-    await reloadCurrent();
-    toast(`ID ${item.id} 테스트 케이스를 추가했습니다.`);
-    input.focus();
-  } catch (err) {
-    toast(err.message, true);
-  }
-});
-
-$('search').addEventListener('input', (e) => { state.query = e.target.value; renderRows(); });
-
-/* ---------- 시작 ---------- */
-(async () => {
-  try {
-    await loadFiles();
-    const fromHash = decodeURIComponent(location.hash.slice(1));
-    if (fromHash && state.files.some((f) => f.name === fromHash)) {
-      await openFile(fromHash);
-    }
-  } catch (err) {
-    toast('서버에 연결할 수 없습니다. server.dart 가 실행 중인지 확인하세요.', true);
-  }
-})();
-</script>
+<script src="app.js"></script>
 </body>
 </html>

@@ -11,7 +11,7 @@
             "type": "dart"
         },
         {
-            "name": "QA 웹 UI (server.dart)",
+            "name": "할일 목록 웹 UI (server.dart)",
             "request": "launch",
             "program": "server.dart",
             "type": "dart"
