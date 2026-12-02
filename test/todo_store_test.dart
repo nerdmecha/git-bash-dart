@@ -73,6 +73,51 @@ void main() {
     expect(reloaded.add('새 일').id, 3);
   });
 
+  for (final header in [
+    '',
+    '1,첫 할일,N,보통,,,',
+    '할일,ID,완료,중요도,마감일,메모,반복',
+    'ID,제목,완료,중요도,마감일,메모,반복',
+    'ID,할일,완료,중요도,마감일',
+    'ID,할일,완료,중요도,마감일,메모,반복,추가',
+  ]) {
+    test('잘못된 할일 헤더를 거부하고 원본을 보존한다: $header', () {
+      final file = File(todoPath)..writeAsStringSync(header);
+      final before = file.readAsBytesSync();
+      expect(
+        openList,
+        throwsA(
+          isA<TodoException>().having((e) => e.message, '안내', contains('헤더')),
+        ),
+      );
+      expect(file.readAsBytesSync(), before);
+    });
+  }
+
+  test('BOM과 헤더 공백을 허용하고 구형 파일을 현재 형식으로 저장한다', () {
+    for (final suffix in ['', ', 반복 ']) {
+      File(todoPath).writeAsStringSync(
+        '$utf8Bom ID , 할일 , 완료 , 중요도 , 마감일 , 메모 $suffix\n'
+        '1,기존 할일,N,보통,,\n',
+      );
+      final list = openList();
+      expect(list.items.single.repeat, isNull);
+      list.add('새 할일');
+      expect(openList().items, hasLength(2));
+      expect(
+        File(todoPath).readAsStringSync(),
+        startsWith(csvHeader.join(',')),
+      );
+    }
+  });
+
+  test('열어 둔 목록도 외부에서 헤더가 손상되면 저장하지 않는다', () {
+    final list = openList();
+    File(todoPath).writeAsStringSync('잘못된 헤더');
+    expect(() => list.add('새 할일'), throwsA(isA<TodoException>()));
+    expect(File(todoPath).readAsStringSync(), '잘못된 헤더');
+  });
+
   test('마감일/메모에 빈 값을 주면 지우고, null 이면 그대로 둔다', () {
     final list = openList();
     list.add('a', due: '2026-12-01', memo: 'm');

@@ -111,6 +111,9 @@ class _TodoPageState extends State<TodoPage> {
         _loadError = null;
       });
       return true;
+    } on TodoException catch (e) {
+      setState(() => _loadError = e.message);
+      return false;
     } on FileSystemException catch (e) {
       setState(() => _loadError = _fileErrorMessage(e));
       return false;

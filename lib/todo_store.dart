@@ -25,6 +25,30 @@ class TodoException implements Exception {
   String toString() => message;
 }
 
+// 컬럼 이름과 순서가 일치해야 위치 기반으로 안전하게 읽을 수 있다.
+void validateCsvHeader(
+  List<List<dynamic>> rows,
+  List<String> expected,
+  String path, {
+  List<String>? legacy,
+}) {
+  final actual = rows.isEmpty
+      ? <String>[]
+      : rows.first.map((cell) => cell.toString().trim()).toList();
+  bool matches(List<String> header) =>
+      actual.length == header.length &&
+      List.generate(
+        header.length,
+        (i) => i,
+      ).every((i) => actual[i] == header[i]);
+  if (matches(expected) || (legacy != null && matches(legacy))) return;
+  throw TodoException(
+    '$path: CSV 헤더가 없거나 올바르지 않습니다. 파일은 변경하지 않았습니다. '
+    '첫 줄의 컬럼 이름과 순서를 확인하세요: ${expected.join(',')}'
+    '${legacy == null ? '' : ' (이전 형식도 지원: ${legacy.join(',')})'}',
+  );
+}
+
 // 오늘 날짜 (yyyy-MM-dd). 마감일 비교에 사용한다.
 String todayString([DateTime? now]) => formatDate(now ?? DateTime.now());
 
@@ -278,6 +302,13 @@ class TodoList {
       shouldParseNumbers: false,
     ).convert(content);
 
+    validateCsvHeader(
+      rows,
+      csvHeader,
+      file.path,
+      legacy: csvHeader.sublist(0, 6),
+    );
+
     final items = <TodoItem>[];
     final seenIds = <int>{};
     var lineNo = 1;
@@ -344,6 +375,8 @@ class TodoList {
 
   // CSV 파일에 저장한다. (Excel 한글 호환을 위해 UTF-8 BOM 포함)
   void save() {
+    // 실행 중 외부 편집으로 헤더가 손상된 경우에도 덮어쓰지 않는다.
+    if (file.existsSync()) TodoList.load(file, logPath: logPath);
     final rows = <List<dynamic>>[
       csvHeader,
       for (final item in items)
@@ -432,6 +465,11 @@ class TodoList {
     final newDue = due == null ? item.due : normalizeDue(due);
     final newRepeat = repeat == null ? item.repeat : Repeat.parse(repeat);
 
+    // 기록 헤더 오류는 할일 파일을 변경하기 전에 확인한다.
+    final log = newRepeat != null && done == true
+        ? RoutineLog.open(path: logPath)
+        : null;
+
     if (newTitle != null) item.title = newTitle;
     if (newPriority != null) item.priority = newPriority;
     item.due = newDue;
@@ -459,7 +497,7 @@ class TodoList {
       item.done = done;
     }
     save();
-    if (record != null) RoutineLog.open(path: logPath).add(record);
+    if (record != null) log!.add(record);
     return item;
   }
 

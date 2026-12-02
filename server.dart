@@ -46,7 +46,14 @@ Future<void> main(List<String> args) async {
   }
 
   // 파일이 없으면 여기서 빈 파일을 만든다.
-  TodoList.open();
+  try {
+    TodoList.open();
+  } on TodoException catch (e) {
+    stderr.writeln(e.message);
+    await server.close(force: true);
+    exitCode = 1;
+    return;
+  }
 
   final url = 'http://localhost:$port';
   print('할일 목록 실행 중: $url');

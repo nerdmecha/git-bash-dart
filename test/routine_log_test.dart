@@ -152,4 +152,48 @@ void main() {
     // 날짜 이상, ID 이상, 예정일 이상
     expect(warnings, hasLength(3));
   });
+
+  for (final header in [
+    '',
+    '2026-12-01,07:00,1,운동,2026-12-01,매일',
+    '시각,완료일,ID,할일,예정일,반복',
+    '완료일,시각,ID,제목,예정일,반복',
+    '완료일,시각,ID,할일,예정일',
+    '완료일,시각,ID,할일,예정일,반복,추가',
+  ]) {
+    test('기록 헤더 오류 시 두 파일을 변경하지 않는다: $header', () {
+      final list = openList();
+      list.add('운동', repeat: '매일', due: '2026-12-01');
+      final before = File(todoPath).readAsBytesSync();
+      final file = File(logPath)..writeAsStringSync(header);
+      final logBefore = file.readAsBytesSync();
+      expect(openLog, throwsA(isA<TodoException>()));
+      expect(
+        () => list.update(1, done: true, at: at('2026-12-01', '07:00')),
+        throwsA(isA<TodoException>()),
+      );
+      expect(list.items.single.due, '2026-12-01');
+      expect(File(todoPath).readAsBytesSync(), before);
+      expect(file.readAsBytesSync(), logBefore);
+    });
+  }
+
+  test('열어 둔 기록도 외부에서 헤더가 손상되면 추가하지 않는다', () {
+    final log = openLog();
+    File(logPath).writeAsStringSync('잘못된 헤더');
+    expect(
+      () => log.add(
+        RoutineRecord(
+          date: '2026-12-01',
+          time: '07:00',
+          id: 1,
+          title: '운동',
+          due: '2026-12-01',
+          repeat: '매일',
+        ),
+      ),
+      throwsA(isA<TodoException>()),
+    );
+    expect(File(logPath).readAsStringSync(), '잘못된 헤더');
+  });
 }

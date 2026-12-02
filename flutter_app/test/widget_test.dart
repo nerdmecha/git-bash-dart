@@ -137,4 +137,13 @@ void main() {
     expect(resolved.todoPath, endsWith('todo-lists.csv'));
     expect(resolved.logPath, endsWith('routine-log.csv'));
   });
+
+  testWidgets('헤더 오류는 화면에 안내하고 원본을 보존한다', (tester) async {
+    File(location.todoPath).writeAsStringSync('잘못된 헤더');
+    await tester.pumpWidget(TodoApp(location: location));
+    expect(find.textContaining('CSV 헤더'), findsOneWidget);
+    expect(File(location.todoPath).readAsStringSync(), '잘못된 헤더');
+    expect(tester.takeException(), isNull);
+    await finish(tester);
+  });
 }

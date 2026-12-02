@@ -97,7 +97,7 @@ class RoutineLog {
     void Function(String message)? onWarning,
   }) {
     final file = File(path);
-    if (!file.existsSync() || file.lengthSync() == 0) {
+    if (!file.existsSync()) {
       _writeHeader(file);
       return RoutineLog(file, []);
     }
@@ -109,6 +109,8 @@ class RoutineLog {
       eol: '\n',
       shouldParseNumbers: false,
     ).convert(content);
+
+    validateCsvHeader(rows, routineLogHeader, file.path);
 
     final records = <RoutineRecord>[];
     var lineNo = 1;
@@ -173,7 +175,8 @@ class RoutineLog {
 
   // 기록 한 줄을 파일 끝에 덧붙인다. (파일 전체를 다시 쓰지 않음)
   void add(RoutineRecord record) {
-    if (!file.existsSync() || file.lengthSync() == 0) _writeHeader(file);
+    // 외부 편집 뒤에도 헤더가 유효한 파일에만 기록을 붙인다.
+    RoutineLog.open(path: file.path);
     // 엑셀 등에서 저장해 마지막 줄바꿈이 없으면 줄이 붙지 않도록 먼저 줄을 바꾼다.
     final existing = file.readAsStringSync(encoding: utf8);
     final prefix = existing.endsWith('\n') ? '' : '\r\n';

@@ -117,7 +117,14 @@ TodoItem? selectItem(TodoList list, String action) {
 
 void main() {
   stdout.encoding = utf8;
-  final list = TodoList.open(onWarning: (message) => print('주의: $message'));
+  final TodoList list;
+  try {
+    list = TodoList.open(onWarning: (message) => print('주의: $message'));
+  } on TodoException catch (e) {
+    stderr.writeln(e.message);
+    exitCode = 1;
+    return;
+  }
 
   while (true) {
     final stats = list.stats;
