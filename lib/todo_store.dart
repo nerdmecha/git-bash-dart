@@ -6,6 +6,10 @@ import 'dart:io';
 import 'package:csv/csv.dart';
 
 import 'routine_log.dart';
+import 'csv_storage.dart';
+import 'storage_errors.dart';
+
+export 'storage_errors.dart';
 
 // 할일을 저장하는 파일 (실행 위치 기준)
 const todoFileName = 'todo-lists.csv';
@@ -15,20 +19,6 @@ const csvHeader = ['ID', '할일', '완료', '중요도', '마감일', '메모',
 
 // Excel 이 한글을 올바르게 읽도록 파일 맨 앞에 붙이는 UTF-8 BOM
 final utf8Bom = String.fromCharCode(0xFEFF);
-
-// 사용자에게 그대로 보여줄 수 있는 오류 (메시지는 한국어)
-class TodoException implements Exception {
-  final String message;
-  TodoException(this.message);
-
-  @override
-  String toString() => message;
-}
-
-class TodoConflictException extends TodoException {
-  TodoConflictException()
-    : super('다른 화면에서 데이터가 변경되었거나 저장 중입니다. 최신 목록을 다시 불러온 뒤 다시 시도하세요.');
-}
 
 // 컬럼 이름과 순서가 일치해야 위치 기반으로 안전하게 읽을 수 있다.
 void validateCsvHeader(
@@ -277,23 +267,38 @@ class TodoList {
   final String logPath; // 완료한 루틴 기록 파일 (routine-log.csv)
   String? _source;
   bool _writing = false;
+  final CsvStorage _storage;
 
   // 직접 만든 목록은 새 파일에만 저장한다. 기존 파일은 load/open으로 읽는다.
-  TodoList(this.file, this.items, {this.logPath = routineLogFileName});
+  TodoList(
+    this.file,
+    this.items, {
+    this.logPath = routineLogFileName,
+    CsvStorage? storage,
+  }) : _storage = storage ?? CsvStorage(logPath);
 
   // todo-lists.csv 를 연다. 파일이 없으면 헤더만 있는 빈 파일을 만든다.
   factory TodoList.open({
     String path = todoFileName,
     String logPath = routineLogFileName,
     void Function(String message)? onWarning,
+    CsvStorage? storage,
   }) {
-    final file = File(path);
-    if (!file.existsSync()) {
-      final list = TodoList(file, [], logPath: logPath);
-      list.save();
-      return list;
-    }
-    return TodoList.load(file, logPath: logPath, onWarning: onWarning);
+    final persistence = storage ?? CsvStorage(logPath);
+    return persistence.run(() {
+      final file = File(path);
+      if (!file.existsSync()) {
+        final list = TodoList(file, [], logPath: logPath, storage: persistence);
+        list.save();
+        return list;
+      }
+      return TodoList.load(
+        file,
+        logPath: logPath,
+        onWarning: onWarning,
+        storage: persistence,
+      );
+    }, paths: [path]);
   }
 
   // CSV 파일에서 불러온다. 문제가 있는 행은 onWarning 으로 알린다.
@@ -303,111 +308,137 @@ class TodoList {
     File file, {
     String logPath = routineLogFileName,
     void Function(String message)? onWarning,
+    CsvStorage? storage,
   }) {
-    final source = file.readAsStringSync(encoding: utf8);
-    var content = source;
-    if (content.startsWith(utf8Bom)) content = content.substring(1);
-    content = content.replaceAll('\r\n', '\n');
+    final persistence = storage ?? CsvStorage(logPath);
+    return persistence.run(() {
+      final source = file.readAsStringSync(encoding: utf8);
+      var content = source;
+      if (content.startsWith(utf8Bom)) content = content.substring(1);
+      content = content.replaceAll('\r\n', '\n');
 
-    final rows = const CsvToListConverter(
-      eol: '\n',
-      shouldParseNumbers: false,
-    ).convert(content);
+      final rows = const CsvToListConverter(
+        eol: '\n',
+        shouldParseNumbers: false,
+      ).convert(content);
 
-    validateCsvHeader(
-      rows,
-      csvHeader,
-      file.path,
-      legacy: csvHeader.sublist(0, 6),
-    );
+      validateCsvHeader(
+        rows,
+        csvHeader,
+        file.path,
+        legacy: csvHeader.sublist(0, 6),
+      );
 
-    final items = <TodoItem>[];
-    final seenIds = <int>{};
-    var lineNo = 1;
-    // 첫 줄은 헤더이므로 건너뛴다.
-    for (final row in rows.skip(1)) {
-      lineNo++;
-      final cells = [for (final cell in row) cell.toString()];
-      if (cells.every((cell) => cell.trim().isEmpty)) continue;
-      while (cells.length < csvHeader.length) {
-        cells.add('');
-      }
+      final items = <TodoItem>[];
+      final seenIds = <int>{};
+      var lineNo = 1;
+      // 첫 줄은 헤더이므로 건너뛴다.
+      for (final row in rows.skip(1)) {
+        lineNo++;
+        final cells = [for (final cell in row) cell.toString()];
+        if (cells.every((cell) => cell.trim().isEmpty)) continue;
+        while (cells.length < csvHeader.length) {
+          cells.add('');
+        }
 
-      final id = int.tryParse(cells[0].trim());
-      final title = cells[1].trim();
-      if (id == null || title.isEmpty || seenIds.contains(id)) {
-        onWarning?.call('$lineNo번째 줄: ID 가 잘못됐거나 중복이거나 할일 내용이 비어 있어 건너뜁니다.');
-        continue;
-      }
-      seenIds.add(id);
+        final id = int.tryParse(cells[0].trim());
+        final title = cells[1].trim();
+        if (id == null || title.isEmpty || seenIds.contains(id)) {
+          onWarning?.call('$lineNo번째 줄: ID 가 잘못됐거나 중복이거나 할일 내용이 비어 있어 건너뜁니다.');
+          continue;
+        }
+        seenIds.add(id);
 
-      var done = _parseDone(cells[2]);
-      if (done == null) {
-        onWarning?.call('$lineNo번째 줄: 완료 값 "${cells[2]}" 을(를) 미완료로 읽습니다.');
-        done = false;
-      }
+        var done = _parseDone(cells[2]);
+        if (done == null) {
+          onWarning?.call('$lineNo번째 줄: 완료 값 "${cells[2]}" 을(를) 미완료로 읽습니다.');
+          done = false;
+        }
 
-      var priority = defaultPriority;
-      try {
-        priority = normalizePriority(cells[3]);
-      } on TodoException {
-        onWarning?.call('$lineNo번째 줄: 중요도 "${cells[3]}" 을(를) 보통으로 읽습니다.');
-      }
+        var priority = defaultPriority;
+        try {
+          priority = normalizePriority(cells[3]);
+        } on TodoException {
+          onWarning?.call('$lineNo번째 줄: 중요도 "${cells[3]}" 을(를) 보통으로 읽습니다.');
+        }
 
-      String? due;
-      try {
-        due = normalizeDue(cells[4]);
-      } on TodoException {
-        onWarning?.call('$lineNo번째 줄: 마감일 "${cells[4]}" 이(가) 올바르지 않아 비워 둡니다.');
-      }
+        String? due;
+        try {
+          due = normalizeDue(cells[4]);
+        } on TodoException {
+          onWarning?.call(
+            '$lineNo번째 줄: 마감일 "${cells[4]}" 이(가) 올바르지 않아 비워 둡니다.',
+          );
+        }
 
-      Repeat? repeat;
-      try {
-        repeat = Repeat.parse(cells[6]);
-      } on TodoException {
-        onWarning?.call(
-          '$lineNo번째 줄: 반복 "${cells[6]}" 을(를) 읽을 수 없어 반복하지 않습니다.',
+        Repeat? repeat;
+        try {
+          repeat = Repeat.parse(cells[6]);
+        } on TodoException {
+          onWarning?.call(
+            '$lineNo번째 줄: 반복 "${cells[6]}" 을(를) 읽을 수 없어 반복하지 않습니다.',
+          );
+        }
+
+        items.add(
+          TodoItem(
+            id,
+            title,
+            done: done,
+            priority: priority,
+            due: due,
+            memo: cells[5].trim(),
+            repeat: repeat,
+          ),
         );
       }
-
-      items.add(
-        TodoItem(
-          id,
-          title,
-          done: done,
-          priority: priority,
-          due: due,
-          memo: cells[5].trim(),
-          repeat: repeat,
-        ),
-      );
-    }
-    return TodoList(file, items, logPath: logPath).._source = source;
+      return TodoList(file, items, logPath: logPath, storage: persistence)
+        .._source = source;
+    }, paths: [file.path]);
   }
 
   // 별도 잠금 파일은 삭제하지 않는다. 모든 앱이 같은 잠금을 사용해야 한다.
-  T _write<T>(T Function() action) {
-    final lock = File('${file.path}.lock').openSync(mode: FileMode.append);
+  T _write<T>(T Function() action) => _storage.run(() {
+    final current = file.existsSync()
+        ? file.readAsStringSync(encoding: utf8)
+        : null;
+    if (current != _source) throw TodoConflictException();
+    final before = [...items];
+    final snapshots = [
+      for (final item in items)
+        TodoItem(
+          item.id,
+          item.title,
+          done: item.done,
+          priority: item.priority,
+          due: item.due,
+          memo: item.memo,
+          repeat: item.repeat,
+        ),
+    ];
+    _writing = true;
     try {
-      try {
-        lock.lockSync();
-      } on FileSystemException {
-        throw TodoConflictException();
+      return action();
+    } catch (_) {
+      // 디스크 저장 실패 시 기존 참조를 포함한 메모리 상태도 복원한다.
+      for (var i = 0; i < before.length; i++) {
+        final old = snapshots[i];
+        before[i]
+          ..title = old.title
+          ..done = old.done
+          ..priority = old.priority
+          ..due = old.due
+          ..memo = old.memo
+          ..repeat = old.repeat;
       }
-      final current = file.existsSync()
-          ? file.readAsStringSync(encoding: utf8)
-          : null;
-      if (current != _source) throw TodoConflictException();
-      _writing = true;
-      try {
-        return action();
-      } finally {
-        _writing = false;
-      }
+      items
+        ..clear()
+        ..addAll(before);
+      rethrow;
     } finally {
-      lock.closeSync();
+      _writing = false;
     }
-  }
+  }, paths: [file.path]);
 
   void _checkRevision(TodoItem item, String? expectedRevision) {
     if (expectedRevision != null && item.revision != expectedRevision) {
@@ -418,6 +449,10 @@ class TodoList {
   // CSV 파일에 저장한다. (Excel 한글 호환을 위해 UTF-8 BOM 포함)
   void save() {
     if (!_writing) return _write(save);
+    _save();
+  }
+
+  void _save({RoutineRecord? record}) {
     // 실행 중 외부 편집으로 헤더가 손상된 경우에도 덮어쓰지 않는다.
     if (file.existsSync()) TodoList.load(file, logPath: logPath);
     final rows = <List<dynamic>>[
@@ -434,8 +469,15 @@ class TodoList {
         ],
     ];
     final csv = const ListToCsvConverter().convert(rows);
-    file.writeAsStringSync('$utf8Bom$csv', encoding: utf8);
-    _source = file.readAsStringSync(encoding: utf8);
+    final contents = <String, List<int>>{
+      file.path: utf8.encode('$utf8Bom$csv'),
+    };
+    if (record != null) {
+      final log = RoutineLog.open(path: logPath, createIfMissing: false);
+      contents[logPath] = log.bytesWith(record);
+    }
+    _storage.commit(contents);
+    _source = csv;
   }
 
   TodoStats get stats => TodoStats(items);
@@ -512,9 +554,9 @@ class TodoList {
     final newRepeat = repeat == null ? item.repeat : Repeat.parse(repeat);
 
     // 기록 헤더 오류는 할일 파일을 변경하기 전에 확인한다.
-    final log = newRepeat != null && done == true
-        ? RoutineLog.open(path: logPath)
-        : null;
+    if (newRepeat != null && done == true) {
+      RoutineLog.open(path: logPath, createIfMissing: false);
+    }
 
     if (newTitle != null) item.title = newTitle;
     if (newPriority != null) item.priority = newPriority;
@@ -542,8 +584,7 @@ class TodoList {
     } else if (done != null) {
       item.done = done;
     }
-    save();
-    if (record != null) log!.add(record);
+    _save(record: record);
     return item;
   });
 

@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:csv/csv.dart';
 
 import 'todo_store.dart';
+import 'csv_storage.dart';
 
 // 기록 파일 (실행 위치 기준, todo-lists.csv 옆)
 const routineLogFileName = 'routine-log.csv';
@@ -95,98 +96,110 @@ class RoutineLog {
   factory RoutineLog.open({
     String path = routineLogFileName,
     void Function(String message)? onWarning,
+    bool createIfMissing = true,
   }) {
-    final file = File(path);
-    if (!file.existsSync()) {
-      _writeHeader(file);
-      return RoutineLog(file, []);
-    }
-
-    var content = file.readAsStringSync(encoding: utf8);
-    if (content.startsWith(utf8Bom)) content = content.substring(1);
-    content = content.replaceAll('\r\n', '\n');
-    final rows = const CsvToListConverter(
-      eol: '\n',
-      shouldParseNumbers: false,
-    ).convert(content);
-
-    validateCsvHeader(rows, routineLogHeader, file.path);
-
-    final records = <RoutineRecord>[];
-    var lineNo = 1;
-    for (final row in rows.skip(1)) {
-      lineNo++;
-      final cells = [for (final cell in row) cell.toString().trim()];
-      if (cells.every((cell) => cell.isEmpty)) continue;
-      while (cells.length < routineLogHeader.length) {
-        cells.add('');
+    final storage = CsvStorage(path);
+    return storage.run(() {
+      final file = File(path);
+      if (!file.existsSync()) {
+        if (createIfMissing) storage.commit({path: _headerBytes()});
+        return RoutineLog(file, []);
       }
 
-      String? date;
-      try {
-        date = normalizeDue(cells[0]);
-      } on TodoException {
-        date = null;
-      }
-      final id = int.tryParse(cells[2]);
-      if (date == null || id == null || cells[3].isEmpty) {
-        onWarning?.call('기록 $lineNo번째 줄: 완료일/ID/할일을 읽을 수 없어 건너뜁니다.');
-        continue;
-      }
+      var content = file.readAsStringSync(encoding: utf8);
+      if (content.startsWith(utf8Bom)) content = content.substring(1);
+      content = content.replaceAll('\r\n', '\n');
+      final rows = const CsvToListConverter(
+        eol: '\n',
+        shouldParseNumbers: false,
+      ).convert(content);
 
-      String? due;
-      try {
-        due = normalizeDue(cells[4]);
-      } on TodoException {
-        onWarning?.call('기록 $lineNo번째 줄: 예정일 "${cells[4]}" 을(를) 비워 둡니다.');
+      validateCsvHeader(rows, routineLogHeader, file.path);
+
+      final records = <RoutineRecord>[];
+      var lineNo = 1;
+      for (final row in rows.skip(1)) {
+        lineNo++;
+        final cells = [for (final cell in row) cell.toString().trim()];
+        if (cells.every((cell) => cell.isEmpty)) continue;
+        while (cells.length < routineLogHeader.length) {
+          cells.add('');
+        }
+
+        String? date;
+        try {
+          date = normalizeDue(cells[0]);
+        } on TodoException {
+          date = null;
+        }
+        final id = int.tryParse(cells[2]);
+        if (date == null || id == null || cells[3].isEmpty) {
+          onWarning?.call('기록 $lineNo번째 줄: 완료일/ID/할일을 읽을 수 없어 건너뜁니다.');
+          continue;
+        }
+
+        String? due;
+        try {
+          due = normalizeDue(cells[4]);
+        } on TodoException {
+          onWarning?.call('기록 $lineNo번째 줄: 예정일 "${cells[4]}" 을(를) 비워 둡니다.');
+        }
+
+        final time = RegExp(r'^\d{1,2}:\d{2}$').hasMatch(cells[1])
+            ? cells[1].padLeft(5, '0')
+            : '';
+
+        records.add(
+          RoutineRecord(
+            date: date,
+            time: time,
+            id: id,
+            title: cells[3],
+            due: due,
+            repeat: cells[5],
+          ),
+        );
       }
-
-      final time = RegExp(r'^\d{1,2}:\d{2}$').hasMatch(cells[1])
-          ? cells[1].padLeft(5, '0')
-          : '';
-
-      records.add(
-        RoutineRecord(
-          date: date,
-          time: time,
-          id: id,
-          title: cells[3],
-          due: due,
-          repeat: cells[5],
-        ),
-      );
-    }
-    return RoutineLog(file, records);
+      return RoutineLog(file, records);
+    });
   }
 
-  static void _writeHeader(File file) {
+  static List<int> _headerBytes() {
     final header = const ListToCsvConverter().convert([routineLogHeader]);
-    file.writeAsStringSync('$utf8Bom$header\r\n', encoding: utf8);
+    return utf8.encode('$utf8Bom$header\r\n');
   }
 
   // 기록에 나온 가장 큰 할일 ID (파일이 없으면 0).
   // 새 할일 ID 가 예전에 지운 루틴의 ID 와 겹쳐 기록이 섞이지 않도록 쓴다.
   static int maxIdIn(String path) {
-    final file = File(path);
-    if (!file.existsSync()) return 0;
-    final ids = RoutineLog.open(path: path).records.map((r) => r.id);
+    final ids = RoutineLog.open(
+      path: path,
+      createIfMissing: false,
+    ).records.map((r) => r.id);
     return ids.isEmpty ? 0 : ids.reduce((a, b) => a > b ? a : b);
   }
 
-  // 기록 한 줄을 파일 끝에 덧붙인다. (파일 전체를 다시 쓰지 않음)
-  void add(RoutineRecord record) {
-    // 외부 편집 뒤에도 헤더가 유효한 파일에만 기록을 붙인다.
-    RoutineLog.open(path: file.path);
-    // 엑셀 등에서 저장해 마지막 줄바꿈이 없으면 줄이 붙지 않도록 먼저 줄을 바꾼다.
-    final existing = file.readAsStringSync(encoding: utf8);
-    final prefix = existing.endsWith('\n') ? '' : '\r\n';
+  // 원본 바이트를 보존하면서 새 행이 포함된 전체 파일을 준비한다.
+  List<int> bytesWith(RoutineRecord record) {
+    final existing = file.existsSync()
+        ? file.readAsBytesSync()
+        : _headerBytes();
+    final prefix = existing.isNotEmpty && existing.last == 10 ? '' : '\r\n';
     final row = const ListToCsvConverter().convert([record.toRow()]);
-    file.writeAsStringSync(
-      '$prefix$row\r\n',
-      mode: FileMode.append,
-      encoding: utf8,
-    );
-    records.add(record);
+    return [...existing, ...utf8.encode('$prefix$row\r\n')];
+  }
+
+  // 단독 기록 저장도 임시 파일 교체와 복구 기록을 사용한다.
+  void add(RoutineRecord record) {
+    final storage = CsvStorage(file.path);
+    storage.run(() {
+      final latest = RoutineLog.open(path: file.path, createIfMissing: false);
+      storage.commit({file.path: latest.bytesWith(record)});
+      records
+        ..clear()
+        ..addAll(latest.records)
+        ..add(record);
+    });
   }
 
   // 최근 기록부터

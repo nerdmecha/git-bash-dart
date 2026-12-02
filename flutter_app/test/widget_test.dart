@@ -147,6 +147,26 @@ void main() {
     await finish(tester);
   });
 
+  testWidgets('완료 기록 저장 실패 시 화면과 마감일을 유지하고 재시도할 수 있다', (tester) async {
+    writeTodos(['1,운동,N,보통,${todayString()},,매일']);
+    await tester.pumpWidget(TodoApp(location: location));
+    final original = File(location.todoPath).readAsBytesSync();
+    final blocker = Directory('${location.logPath}.pending')..createSync();
+    await tester.tap(tileOf('운동'));
+    await tester.pump();
+    expect(find.textContaining('할일 파일을 읽거나 저장할 수 없습니다'), findsOneWidget);
+    expect(find.text('오늘까지'), findsOneWidget);
+    expect(File(location.todoPath).readAsBytesSync(), original);
+    expect(File(location.logPath).existsSync(), isFalse);
+    blocker.deleteSync();
+    await tester.tap(tileOf('운동'));
+    await tester.pump();
+    expect(find.text('내일까지'), findsOneWidget);
+    expect(RoutineLog.open(path: location.logPath).records, hasLength(1));
+    expect(tester.takeException(), isNull);
+    await finish(tester);
+  });
+
   testWidgets('다른 화면에서 완료한 루틴을 오래된 화면으로 중복 완료하지 않는다', (tester) async {
     writeTodos(['1,운동,N,보통,${todayString()},,매일']);
     await tester.pumpWidget(TodoApp(location: location));

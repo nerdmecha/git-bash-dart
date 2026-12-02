@@ -124,6 +124,12 @@ void main() {
     stderr.writeln(e.message);
     exitCode = 1;
     return;
+  } on FileSystemException catch (e) {
+    stderr.writeln(
+      '데이터 파일에 접근할 수 없습니다. 다른 프로그램에서 파일을 닫고 다시 시도하세요. (${e.path})',
+    );
+    exitCode = 1;
+    return;
   }
 
   while (true) {
@@ -254,6 +260,8 @@ void main() {
       }
     } on TodoException catch (e) {
       print(e.message);
+    } on FileSystemException catch (e) {
+      print('파일 작업을 완료하지 못했습니다. 다른 프로그램에서 파일을 닫고 다시 시도하세요. (${e.path})');
     }
   }
 }

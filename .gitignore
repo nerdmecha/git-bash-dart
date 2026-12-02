@@ -6,3 +6,8 @@
 todo-lists.csv
 routine-log.csv
 todo-lists.csv.lock
+routine-log.csv.lock
+todo-lists.csv.pending
+routine-log.csv.pending
+routine-log.csv.txn
+routine-log.csv.txn.pending
