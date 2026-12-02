@@ -151,7 +151,7 @@ void main() {
     writeTodos(['1,운동,N,보통,${todayString()},,매일']);
     await tester.pumpWidget(TodoApp(location: location));
     final original = File(location.todoPath).readAsBytesSync();
-    final blocker = Directory('${location.logPath}.pending')..createSync();
+    final blocker = Directory(location.logPath)..createSync();
     await tester.tap(tileOf('운동'));
     await tester.pump();
     expect(find.textContaining('할일 파일을 읽거나 저장할 수 없습니다'), findsOneWidget);

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:crypto/crypto.dart';
 
 import 'storage_errors.dart';
 
@@ -63,7 +64,10 @@ class CsvStorage {
   }
 
   // run 안에서만 호출한다. 준비된 저널을 제거하는 시점이 커밋이다.
-  void commit(Map<String, List<int>> contents) {
+  void commit(
+    Map<String, List<int>> contents, {
+    Map<String, List<int>> appends = const {},
+  }) {
     if (!_heldLocks.contains(logPath)) {
       throw StateError('CsvStorage.commit requires run');
     }
@@ -75,18 +79,40 @@ class CsvStorage {
           'after': entry.value,
         },
     ];
+    final appendEntries = [
+      for (final entry in appends.entries)
+        {
+          'path': p.normalize(p.absolute(entry.key)),
+          'beforeLength': File(entry.key).existsSync()
+              ? File(entry.key).lengthSync()
+              : null,
+          'beforeHash': File(entry.key).existsSync()
+              ? _hashPrefix(entry.key, File(entry.key).lengthSync())
+              : null,
+          'suffix': entry.value,
+        },
+    ];
     final journal = utf8.encode(
       jsonEncode({
-        'version': 1,
+        'version': 2,
         'logPath': logPath,
         'entries': [
           for (final entry in entries)
             {
+              'type': 'replace',
               'path': entry['path'],
               'before': entry['before'] == null
                   ? null
                   : base64Encode(entry['before'] as List<int>),
               'after': base64Encode(entry['after'] as List<int>),
+            },
+          for (final entry in appendEntries)
+            {
+              'type': 'append',
+              'path': entry['path'],
+              'beforeLength': entry['beforeLength'],
+              'beforeHash': entry['beforeHash'],
+              'suffix': base64Encode(entry['suffix'] as List<int>),
             },
         ],
       }),
@@ -99,10 +125,41 @@ class CsvStorage {
         _replace(entry['path'] as String, entry['after'] as List<int>);
         onCheckpoint?.call('installed:$i');
       }
+      for (var i = 0; i < appendEntries.length; i++) {
+        final entry = appendEntries[i];
+        final file = File(entry['path'] as String);
+        final output = file.openSync(mode: FileMode.append);
+        try {
+          output.writeFromSync(entry['suffix'] as List<int>);
+          output.flushSync();
+        } finally {
+          output.closeSync();
+        }
+        onCheckpoint?.call('installed:${entries.length + i}');
+      }
       File(journalPath).deleteSync();
     } catch (_) {
       _recover();
       rethrow;
+    }
+  }
+
+  static String _hashPrefix(String path, int length) {
+    final input = File(path).openSync();
+    final sink = _DigestSink();
+    final digest = sha256.startChunkedConversion(sink);
+    try {
+      var remaining = length;
+      while (remaining > 0) {
+        final chunk = input.readSync(remaining < 65536 ? remaining : 65536);
+        if (chunk.isEmpty) throw const FormatException('Truncated file');
+        digest.add(chunk);
+        remaining -= chunk.length;
+      }
+      digest.close();
+      return sink.value.toString();
+    } finally {
+      input.closeSync();
     }
   }
 
@@ -112,7 +169,8 @@ class CsvStorage {
     try {
       final data =
           jsonDecode(journal.readAsStringSync()) as Map<String, dynamic>;
-      if (data['version'] != 1 || data['logPath'] != logPath) {
+      if ((data['version'] != 1 && data['version'] != 2) ||
+          data['logPath'] != logPath) {
         throw const FormatException('Invalid journal');
       }
       final entries = (data['entries'] as List).map((raw) {
@@ -123,37 +181,104 @@ class CsvStorage {
             path.endsWith('.lock')) {
           throw const FormatException('Invalid target');
         }
-        return (
+        if (entry['type'] == 'append' && data['version'] == 2) {
+          final length = entry['beforeLength'] as int?;
+          final hash = entry['beforeHash'] as String?;
+          final suffix = base64Decode(entry['suffix'] as String);
+          if ((length == null) != (hash == null) ||
+              (length != null && length < 0) ||
+              suffix.isEmpty) {
+            throw const FormatException('Invalid append');
+          }
+          return _JournalEntry(
+            path,
+            append: suffix,
+            beforeLength: length,
+            beforeHash: hash,
+          );
+        }
+        if (data['version'] == 2 && entry['type'] != 'replace') {
+          throw const FormatException('Invalid entry type');
+        }
+        return _JournalEntry(
           path,
-          entry['before'] == null
+          before: entry['before'] == null
               ? null
               : base64Decode(entry['before'] as String),
-          base64Decode(entry['after'] as String),
+          after: base64Decode(entry['after'] as String),
         );
       }).toList();
       if (entries.isEmpty ||
           entries.length > 2 ||
-          entries.map((e) => e.$1).toSet().length != entries.length) {
+          entries.map((e) => e.path).toSet().length != entries.length) {
         throw const FormatException('Invalid entries');
       }
       void restore(int index) {
         if (index < entries.length) {
-          _lock(entries[index].$1, () => restore(index + 1));
+          _lock(entries[index].path, () => restore(index + 1));
           return;
         }
         // 외부 편집이 있으면 자동으로 덮어쓰지 않고 복구 기록을 보존한다.
         for (final entry in entries) {
-          final current = _read(entry.$1);
-          if (!_same(current, entry.$2) && !_same(current, entry.$3)) {
-            throw const FormatException('Data changed outside transaction');
+          if (entry.append != null) {
+            final file = File(entry.path);
+            final length = entry.beforeLength ?? 0;
+            if (!file.existsSync()) {
+              if (entry.beforeLength != null) {
+                throw const FormatException('Missing append target');
+              }
+              continue;
+            }
+            final actualLength = file.lengthSync();
+            if (actualLength < length ||
+                actualLength > length + entry.append!.length ||
+                (entry.beforeLength != null &&
+                    _hashPrefix(entry.path, length) != entry.beforeHash)) {
+              throw const FormatException('Data changed outside transaction');
+            }
+            final appendedLength = actualLength - length;
+            if (appendedLength > 0) {
+              final input = file.openSync();
+              try {
+                input.setPositionSync(length);
+                final tail = input.readSync(appendedLength);
+                if (!_same(tail, entry.append!.sublist(0, appendedLength))) {
+                  throw const FormatException(
+                    'Data changed outside transaction',
+                  );
+                }
+              } finally {
+                input.closeSync();
+              }
+            }
+          } else {
+            final current = _read(entry.path);
+            if (!_same(current, entry.before) && !_same(current, entry.after)) {
+              throw const FormatException('Data changed outside transaction');
+            }
           }
         }
         for (final entry in entries) {
-          if (_same(_read(entry.$1), entry.$2)) continue;
-          if (entry.$2 == null) {
-            File(entry.$1).deleteSync();
+          if (entry.append != null) {
+            final file = File(entry.path);
+            if (!file.existsSync()) continue;
+            if (entry.beforeLength == null) {
+              file.deleteSync();
+            } else if (file.lengthSync() != entry.beforeLength) {
+              final output = file.openSync(mode: FileMode.writeOnlyAppend);
+              try {
+                output.truncateSync(entry.beforeLength!);
+                output.flushSync();
+              } finally {
+                output.closeSync();
+              }
+            }
+          } else if (_same(_read(entry.path), entry.before)) {
+            continue;
+          } else if (entry.before == null) {
+            File(entry.path).deleteSync();
           } else {
-            _replace(entry.$1, entry.$2!);
+            _replace(entry.path, entry.before!);
           }
         }
         journal.deleteSync();
@@ -164,4 +289,32 @@ class CsvStorage {
       throw StorageRecoveryException(journalPath);
     }
   }
+}
+
+class _DigestSink implements Sink<Digest> {
+  late Digest value;
+
+  @override
+  void add(Digest data) => value = data;
+
+  @override
+  void close() {}
+}
+
+class _JournalEntry {
+  final String path;
+  final List<int>? before;
+  final List<int>? after;
+  final List<int>? append;
+  final int? beforeLength;
+  final String? beforeHash;
+
+  _JournalEntry(
+    this.path, {
+    this.before,
+    this.after,
+    this.append,
+    this.beforeLength,
+    this.beforeHash,
+  });
 }

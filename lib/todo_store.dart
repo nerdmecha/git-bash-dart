@@ -44,6 +44,34 @@ void validateCsvHeader(
   );
 }
 
+// 저장 직전 헤더 확인에 파일 전체 파싱이 필요하지 않다.
+void validateCsvFileHeader(
+  File file,
+  List<String> expected, {
+  List<String>? legacy,
+}) {
+  if (!file.existsSync()) return;
+  final input = file.openSync();
+  final header = <int>[];
+  try {
+    while (true) {
+      final byte = input.readByteSync();
+      if (byte == -1 || byte == 10) break;
+      header.add(byte);
+      if (header.length > 65536) break;
+    }
+  } finally {
+    input.closeSync();
+  }
+  var content = utf8.decode(header);
+  if (content.startsWith(utf8Bom)) content = content.substring(1);
+  final rows = const CsvToListConverter(
+    eol: '\n',
+    shouldParseNumbers: false,
+  ).convert(content);
+  validateCsvHeader(rows, expected, file.path, legacy: legacy);
+}
+
 // 오늘 날짜 (yyyy-MM-dd). 마감일 비교에 사용한다.
 String todayString([DateTime? now]) => formatDate(now ?? DateTime.now());
 
@@ -454,7 +482,7 @@ class TodoList {
 
   void _save({RoutineRecord? record}) {
     // 실행 중 외부 편집으로 헤더가 손상된 경우에도 덮어쓰지 않는다.
-    if (file.existsSync()) TodoList.load(file, logPath: logPath);
+    validateCsvFileHeader(file, csvHeader, legacy: csvHeader.sublist(0, 6));
     final rows = <List<dynamic>>[
       csvHeader,
       for (final item in items)
@@ -472,11 +500,12 @@ class TodoList {
     final contents = <String, List<int>>{
       file.path: utf8.encode('$utf8Bom$csv'),
     };
+    final appends = <String, List<int>>{};
     if (record != null) {
-      final log = RoutineLog.open(path: logPath, createIfMissing: false);
-      contents[logPath] = log.bytesWith(record);
+      RoutineLog.validateHeaderOnly(logPath);
+      appends[logPath] = RoutineLog.appendBytesTo(File(logPath), record);
     }
-    _storage.commit(contents);
+    _storage.commit(contents, appends: appends);
     _source = csv;
   }
 
@@ -552,11 +581,6 @@ class TodoList {
     final newPriority = priority == null ? null : normalizePriority(priority);
     final newDue = due == null ? item.due : normalizeDue(due);
     final newRepeat = repeat == null ? item.repeat : Repeat.parse(repeat);
-
-    // 기록 헤더 오류는 할일 파일을 변경하기 전에 확인한다.
-    if (newRepeat != null && done == true) {
-      RoutineLog.open(path: logPath, createIfMissing: false);
-    }
 
     if (newTitle != null) item.title = newTitle;
     if (newPriority != null) item.priority = newPriority;

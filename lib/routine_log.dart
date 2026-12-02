@@ -169,6 +169,12 @@ class RoutineLog {
     return utf8.encode('$utf8Bom$header\r\n');
   }
 
+  // 저장 전에는 기록 전체를 파싱하지 않고 첫 줄만 확인한다.
+  static void validateHeaderOnly(String path) {
+    final storage = CsvStorage(path);
+    storage.run(() => validateCsvFileHeader(File(path), routineLogHeader));
+  }
+
   // 기록에 나온 가장 큰 할일 ID (파일이 없으면 0).
   // 새 할일 ID 가 예전에 지운 루틴의 ID 와 겹쳐 기록이 섞이지 않도록 쓴다.
   static int maxIdIn(String path) {
@@ -179,14 +185,25 @@ class RoutineLog {
     return ids.isEmpty ? 0 : ids.reduce((a, b) => a > b ? a : b);
   }
 
-  // 원본 바이트를 보존하면서 새 행이 포함된 전체 파일을 준비한다.
-  List<int> bytesWith(RoutineRecord record) {
-    final existing = file.existsSync()
-        ? file.readAsBytesSync()
-        : _headerBytes();
-    final prefix = existing.isNotEmpty && existing.last == 10 ? '' : '\r\n';
+  // 기존 기록을 복사하지 않고 마지막 줄에 붙일 바이트만 준비한다.
+  List<int> appendBytes(RoutineRecord record) => appendBytesTo(file, record);
+
+  static List<int> appendBytesTo(File file, RoutineRecord record) {
+    if (!file.existsSync()) {
+      final row = const ListToCsvConverter().convert([record.toRow()]);
+      return [..._headerBytes(), ...utf8.encode('$row\r\n')];
+    }
+    final input = file.openSync();
+    late String prefix;
+    try {
+      final length = input.lengthSync();
+      input.setPositionSync(length - 1);
+      prefix = input.readByteSync() == 10 ? '' : '\r\n';
+    } finally {
+      input.closeSync();
+    }
     final row = const ListToCsvConverter().convert([record.toRow()]);
-    return [...existing, ...utf8.encode('$prefix$row\r\n')];
+    return utf8.encode('$prefix$row\r\n');
   }
 
   // 단독 기록 저장도 임시 파일 교체와 복구 기록을 사용한다.
@@ -194,7 +211,7 @@ class RoutineLog {
     final storage = CsvStorage(file.path);
     storage.run(() {
       final latest = RoutineLog.open(path: file.path, createIfMissing: false);
-      storage.commit({file.path: latest.bytesWith(record)});
+      storage.commit({}, appends: {file.path: latest.appendBytes(record)});
       records
         ..clear()
         ..addAll(latest.records)

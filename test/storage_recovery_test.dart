@@ -89,13 +89,19 @@ void main() {
 
   test('두 번째 파일 쓰기가 실제로 실패하면 첫 번째 파일도 복구한다', () {
     final original = File(todoPath).readAsBytesSync();
-    Directory('$logPath.pending').createSync();
+    final storage = CsvStorage(
+      logPath,
+      onCheckpoint: (checkpoint) {
+        if (checkpoint == 'installed:0') Directory(logPath).createSync();
+      },
+    );
     expect(
-      () => open().update(1, done: true),
+      () => open(storage: storage).update(1, done: true),
       throwsA(isA<FileSystemException>()),
     );
     expect(File(todoPath).readAsBytesSync(), original);
     expect(File(logPath).existsSync(), isFalse);
+    expect(File(storage.journalPath).existsSync(), isFalse);
   });
 
   test('저널 준비 실패 시 CSV를 변경하지 않는다', () {
@@ -148,7 +154,7 @@ void main() {
     test('$stage 직후 프로세스 강제 종료 후 재접근하면 중복 없이 복구된다', () async {
       // 기존 기록의 BOM과 마지막 줄바꿈 유무까지 그대로 보존한다.
       File(logPath).writeAsStringSync(
-          '$utf8Bom완료일,시각,ID,할일,예정일,반복\r\n'
+        '$utf8Bom완료일,시각,ID,할일,예정일,반복\r\n'
         '2026-12-01,07:00,1,운동,2026-12-01,매일',
       );
       final original = File(todoPath).readAsBytesSync();
@@ -178,5 +184,52 @@ void main() {
     expect(open, throwsA(isA<StorageRecoveryException>()));
     expect(File(todoPath).readAsBytesSync(), original);
     expect(File('$logPath.txn').readAsStringSync(), '{incomplete');
+  });
+
+  test('큰 완료 기록에도 복구 기록은 추가분만 보관한다', () {
+    final log = File(logPath);
+    log.writeAsStringSync(
+      '$utf8Bom완료일,시각,ID,할일,예정일,반복\r\n'
+      '${List.filled(5000, '2026-12-01,07:00,1,운동,2026-12-01,매일\r\n').join()}',
+    );
+    final original = log.readAsBytesSync();
+    var journalSize = 0;
+    final storage = CsvStorage(
+      logPath,
+      onCheckpoint: (checkpoint) {
+        if (checkpoint == 'prepared') {
+          journalSize = File('$logPath.txn').lengthSync();
+          throw const FileSystemException('stop before save');
+        }
+      },
+    );
+    expect(
+      () => open(storage: storage).update(1, done: true),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(journalSize, lessThan(2000));
+    expect(log.readAsBytesSync(), original);
+  });
+
+  test('완료 기록이 일부만 추가된 상태에서 실패해도 원본 길이로 복구한다', () {
+    final log = RoutineLog.open(path: logPath).file;
+    final original = log.readAsBytesSync();
+    final storage = CsvStorage(
+      logPath,
+      onCheckpoint: (checkpoint) {
+        if (checkpoint == 'installed:0') {
+          log.writeAsStringSync('2026-12-02,09:00,1,', mode: FileMode.append);
+          throw const FileSystemException('interrupted append');
+        }
+      },
+    );
+    expect(
+      () =>
+          open(storage: storage)
+              .update(1, done: true, at: DateTime(2026, 12, 2, 9)),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(log.readAsBytesSync(), original);
+    expect(File(storage.journalPath).existsSync(), isFalse);
   });
 }
