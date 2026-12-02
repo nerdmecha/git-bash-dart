@@ -315,6 +315,7 @@ function editItem(item) {
       let repeatValue;
       try { repeatValue = repeat.value(); } catch (err) { toast(err.message, true); return; }
       saveEdit(item.id, {
+        expectedRevision: item.revision,
         title: title.value, priority: priority.value, due: due.value, memo: memo.value, repeat: repeatValue,
       });
     },
@@ -357,7 +358,7 @@ function focusItemTitle(id) {
 /* ---------- 변경 ---------- */
 async function toggleDone(item, done) {
   try {
-    const updated = await api('PUT', `${API}/${item.id}`, { done });
+    const updated = await api('PUT', `${API}/${item.id}`, { done, expectedRevision: item.revision });
     // 반복 할일은 완료하면 다음 반복 날짜로 넘어간다 (목록에 그대로 남음).
     if (updated.repeat && done) state.flashId = item.id;
     await refresh();
@@ -389,7 +390,7 @@ async function saveEdit(id, changes) {
 async function deleteItem(item) {
   if (!confirm(`'${item.title}' 을(를) 삭제할까요?`)) return;
   try {
-    await api('DELETE', `${API}/${item.id}`);
+    await api('DELETE', `${API}/${item.id}`, { expectedRevision: item.revision });
     await refresh();
     toast('삭제했습니다.');
   } catch (err) {

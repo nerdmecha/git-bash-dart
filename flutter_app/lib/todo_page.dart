@@ -133,6 +133,7 @@ class _TodoPageState extends State<TodoPage> {
       return result;
     } on TodoException catch (e) {
       _showMessage(e.message, error: true);
+      if (e is TodoConflictException) _reload();
     } on FileSystemException catch (e) {
       _showMessage(_fileErrorMessage(e), error: true);
     }
@@ -155,7 +156,10 @@ class _TodoPageState extends State<TodoPage> {
   }
 
   void _toggle(TodoItem item, bool done) {
-    final updated = _change((list) => list.update(item.id, done: done));
+    final updated = _change(
+      (list) =>
+          list.update(item.id, done: done, expectedRevision: item.revision),
+    );
     if (updated == null) return;
     if (updated.repeat != null && done) {
       // 반복 할일은 완료 대신 다음 반복 날짜로 넘어간다 (루틴 기록에도 남음)

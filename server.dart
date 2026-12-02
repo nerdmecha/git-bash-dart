@@ -65,6 +65,8 @@ Future<void> main(List<String> args) async {
   await for (final request in server) {
     try {
       await _handle(request);
+    } on TodoConflictException catch (e) {
+      await _sendJson(request, HttpStatus.conflict, {'error': e.message});
     } on TodoException catch (e) {
       await _sendJson(request, HttpStatus.badRequest, {'error': e.message});
     } on FormatException {
@@ -120,7 +122,10 @@ Future<void> _handle(HttpRequest request) async {
   if (segments.length == 2) {
     if (method == 'GET') {
       return _sendJson(request, HttpStatus.ok, {
-        'items': [for (final item in list.items) item.toJson()],
+        'items': [
+          for (final item in list.items)
+            {...item.toJson(), 'revision': item.revision},
+        ],
         'stats': list.stats.toJson(),
         'warnings': warnings,
         'today': todayString(),
@@ -159,11 +164,13 @@ Future<void> _handle(HttpRequest request) async {
         due: _optString(body['due']),
         memo: _optString(body['memo']),
         repeat: _optString(body['repeat']),
+        expectedRevision: _requiredRevision(body),
       );
       return _sendJson(request, HttpStatus.ok, item.toJson());
     }
     if (method == 'DELETE') {
-      final item = list.delete(id);
+      final body = await _readJson(request);
+      final item = list.delete(id, expectedRevision: _requiredRevision(body));
       return _sendJson(request, HttpStatus.ok, item.toJson());
     }
     return _notAllowed(request);
@@ -201,6 +208,14 @@ Future<void> _serveStatic(HttpRequest request, List<String> segments) async {
 
 String _string(Object? value) => value is String ? value : '';
 String? _optString(Object? value) => value is String ? value : null;
+
+String _requiredRevision(Map<String, dynamic> body) {
+  final revision = body['expectedRevision'];
+  if (revision is! String) {
+    throw TodoException('최신 목록을 불러온 뒤 expectedRevision과 함께 요청하세요.');
+  }
+  return revision;
+}
 
 Future<Map<String, dynamic>> _readJson(HttpRequest request) async {
   final text = await utf8.decoder.bind(request).join();

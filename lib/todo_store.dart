@@ -25,6 +25,11 @@ class TodoException implements Exception {
   String toString() => message;
 }
 
+class TodoConflictException extends TodoException {
+  TodoConflictException()
+    : super('다른 화면에서 데이터가 변경되었거나 저장 중입니다. 최신 목록을 다시 불러온 뒤 다시 시도하세요.');
+}
+
 // 컬럼 이름과 순서가 일치해야 위치 기반으로 안전하게 읽을 수 있다.
 void validateCsvHeader(
   List<List<dynamic>> rows,
@@ -162,6 +167,9 @@ class TodoItem {
     'repeat': repeat?.label,
     'repeatDays': repeat?.weekdays,
   };
+
+  // 화면에 표시했던 항목과 현재 항목을 비교하는 값.
+  String get revision => jsonEncode(toJson());
 }
 
 // 화면에 보여 줄 순서 (웹 버전 web/app.js 의 compareItems 와 같게 유지할 것)
@@ -267,7 +275,10 @@ class TodoList {
   final File file;
   final List<TodoItem> items;
   final String logPath; // 완료한 루틴 기록 파일 (routine-log.csv)
+  String? _source;
+  bool _writing = false;
 
+  // 직접 만든 목록은 새 파일에만 저장한다. 기존 파일은 load/open으로 읽는다.
   TodoList(this.file, this.items, {this.logPath = routineLogFileName});
 
   // todo-lists.csv 를 연다. 파일이 없으면 헤더만 있는 빈 파일을 만든다.
@@ -293,7 +304,8 @@ class TodoList {
     String logPath = routineLogFileName,
     void Function(String message)? onWarning,
   }) {
-    var content = file.readAsStringSync(encoding: utf8);
+    final source = file.readAsStringSync(encoding: utf8);
+    var content = source;
     if (content.startsWith(utf8Bom)) content = content.substring(1);
     content = content.replaceAll('\r\n', '\n');
 
@@ -370,11 +382,42 @@ class TodoList {
         ),
       );
     }
-    return TodoList(file, items, logPath: logPath);
+    return TodoList(file, items, logPath: logPath).._source = source;
+  }
+
+  // 별도 잠금 파일은 삭제하지 않는다. 모든 앱이 같은 잠금을 사용해야 한다.
+  T _write<T>(T Function() action) {
+    final lock = File('${file.path}.lock').openSync(mode: FileMode.append);
+    try {
+      try {
+        lock.lockSync();
+      } on FileSystemException {
+        throw TodoConflictException();
+      }
+      final current = file.existsSync()
+          ? file.readAsStringSync(encoding: utf8)
+          : null;
+      if (current != _source) throw TodoConflictException();
+      _writing = true;
+      try {
+        return action();
+      } finally {
+        _writing = false;
+      }
+    } finally {
+      lock.closeSync();
+    }
+  }
+
+  void _checkRevision(TodoItem item, String? expectedRevision) {
+    if (expectedRevision != null && item.revision != expectedRevision) {
+      throw TodoConflictException();
+    }
   }
 
   // CSV 파일에 저장한다. (Excel 한글 호환을 위해 UTF-8 BOM 포함)
   void save() {
+    if (!_writing) return _write(save);
     // 실행 중 외부 편집으로 헤더가 손상된 경우에도 덮어쓰지 않는다.
     if (file.existsSync()) TodoList.load(file, logPath: logPath);
     final rows = <List<dynamic>>[
@@ -392,6 +435,7 @@ class TodoList {
     ];
     final csv = const ListToCsvConverter().convert(rows);
     file.writeAsStringSync('$utf8Bom$csv', encoding: utf8);
+    _source = file.readAsStringSync(encoding: utf8);
   }
 
   TodoStats get stats => TodoStats(items);
@@ -420,7 +464,7 @@ class TodoList {
     String memo = '',
     String repeat = '',
     String? today,
-  }) {
+  }) => _write(() {
     final rule = Repeat.parse(repeat);
     var dueDate = normalizeDue(due);
     if (rule != null && dueDate == null) {
@@ -439,7 +483,7 @@ class TodoList {
     items.add(item);
     save();
     return item;
-  }
+  });
 
   // null 인 값은 그대로 둔다. due/memo/repeat 에 빈 문자열을 주면 지운다.
   // 반복 할일에 done: true 를 주면 완료 처리 대신 마감일을 다음 반복 날짜로 넘기고,
@@ -455,8 +499,10 @@ class TodoList {
     String? repeat,
     String? today,
     DateTime? at,
-  }) {
+    String? expectedRevision,
+  }) => _write(() {
     final item = find(id);
+    _checkRevision(item, expectedRevision);
     final moment = at ?? DateTime.now();
     final now = today ?? todayString(moment);
     // 값 검사를 먼저 끝낸 뒤에 바꾼다 (중간에 실패하면 아무것도 바뀌지 않도록)
@@ -499,12 +545,13 @@ class TodoList {
     save();
     if (record != null) log!.add(record);
     return item;
-  }
+  });
 
-  TodoItem delete(int id) {
+  TodoItem delete(int id, {String? expectedRevision}) => _write(() {
     final item = find(id);
+    _checkRevision(item, expectedRevision);
     items.remove(item);
     save();
     return item;
-  }
+  });
 }

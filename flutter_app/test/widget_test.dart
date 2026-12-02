@@ -146,4 +146,20 @@ void main() {
     expect(tester.takeException(), isNull);
     await finish(tester);
   });
+
+  testWidgets('다른 화면에서 완료한 루틴을 오래된 화면으로 중복 완료하지 않는다', (tester) async {
+    writeTodos(['1,운동,N,보통,${todayString()},,매일']);
+    await tester.pumpWidget(TodoApp(location: location));
+    final other = TodoList.open(
+      path: location.todoPath,
+      logPath: location.logPath,
+    );
+    other.update(1, done: true);
+    await tester.tap(tileOf('운동'));
+    await tester.pump();
+    expect(find.textContaining('다른 화면에서 데이터가 변경'), findsOneWidget);
+    expect(RoutineLog.open(path: location.logPath).records, hasLength(1));
+    expect(find.text('내일까지'), findsOneWidget);
+    await finish(tester);
+  });
 }

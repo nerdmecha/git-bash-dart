@@ -117,7 +117,7 @@ TodoItem? selectItem(TodoList list, String action) {
 
 void main() {
   stdout.encoding = utf8;
-  final TodoList list;
+  TodoList list;
   try {
     list = TodoList.open(onWarning: (message) => print('주의: $message'));
   } on TodoException catch (e) {
@@ -145,6 +145,10 @@ void main() {
     final choice = readInput('선택: ');
 
     try {
+      // 메뉴 선택마다 외부 변경을 반영한다. 입력 중 변경은 저장 시 차단한다.
+      if (choice != '0') {
+        list = TodoList.open(onWarning: (message) => print('주의: $message'));
+      }
       switch (choice) {
         case '1':
           print('');
@@ -232,6 +236,7 @@ void main() {
           break;
 
         case '6':
+          final stats = list.stats;
           print('\n[통계]');
           print('전체: ${stats.total}개');
           print('완료: ${stats.done}개');
